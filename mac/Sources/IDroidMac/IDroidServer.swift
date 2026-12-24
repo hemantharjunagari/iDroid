@@ -458,7 +458,9 @@ public final class IDroidServer {
         }
         sec_protocol_options_set_min_tls_protocol_version(secOpts, .TLSv12)
         sec_protocol_options_set_max_tls_protocol_version(secOpts, .TLSv13)
-        sec_protocol_options_set_peer_authentication_required(secOpts, true)
+        // Client authentication is performed at the app layer via CLIENT_AUTH (ECDSA P-256 proof-of-possession
+        // over both nonces + Mac cert fingerprint) to avoid Conscrypt <-> Network.framework mTLS bugs on Android 16.
+        sec_protocol_options_set_peer_authentication_required(secOpts, false)
 
         // Allow self-signed client certs through TLS so we can strictly enforce pinning / SAS in HELLO.
         sec_protocol_options_set_verify_block(secOpts, { [weak self] _, secTrust, complete in
@@ -573,6 +575,10 @@ public final class IDroidServer {
             handleHello(frame, on: conn)
             return
         }
+        if frame.type == .clientAuth {
+            handleClientAuth(frame, on: conn)
+            return
+        }
         if frame.type == .pairRequest {
             handlePairRequest(frame, on: conn)
             return
@@ -675,17 +681,12 @@ public final class IDroidServer {
             conn.nwConnection.cancel()
             return
         }
-        guard let fp = conn.peerFingerprintHex else {
-            sendJSON(to: conn, type: .error, value: ErrorMessage(code: "UNPAIRED", message: "Missing client TLS certificate", refType: FrameType.hello.rawValue))
-            conn.nwConnection.cancel()
-            return
-        }
 
         conn.hello = hello
         conn.role = hello.role
         conn.sessionId = hello.sessionId
 
-        let isTrusted = peerStore.isTrusted(fingerprintHex: fp)
+        let existingTrusted = conn.peerFingerprintHex.map { peerStore.isTrusted(fingerprintHex: $0) } ?? false
         let serverHello = HelloMessage(
             role: hello.role,
             sessionId: hello.sessionId,
@@ -693,10 +694,54 @@ public final class IDroidServer {
             name: deviceName,
             os: "macos",
             osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
-            paired: isTrusted,
+            paired: existingTrusted,
             nonceHex: conn.localNonceHex
         )
         sendJSON(to: conn, type: .hello, value: serverHello)
+        log("HELLO received from \(hello.name) (role=\(hello.role.rawValue), tlsClientCert=\(conn.peerFingerprintHex != nil))")
+
+        // If client already authenticated via TLS client certificate, proceed immediately;
+        // otherwise wait for CLIENT_AUTH (ECDSA P-256 signature over nonces + Mac cert fp).
+        if let fp = conn.peerFingerprintHex {
+            proceedAfterClientIdentityVerified(fp: fp, on: conn)
+        }
+    }
+
+    private func handleClientAuth(_ frame: RawFrame, on conn: ActiveConnection) {
+        guard let hello = conn.hello else {
+            sendJSON(to: conn, type: .error, value: ErrorMessage(code: "INVALID_FRAME", message: "CLIENT_AUTH before HELLO", refType: FrameType.clientAuth.rawValue))
+            conn.nwConnection.cancel()
+            return
+        }
+        guard let auth = try? frame.decodeJSON(ClientAuthMessage.self),
+              let certDER = Data(base64Encoded: auth.certDerB64),
+              let sigDER = Data(base64Encoded: auth.signatureB64) else {
+            sendJSON(to: conn, type: .error, value: ErrorMessage(code: "INVALID_FRAME", message: "Bad CLIENT_AUTH payload", refType: FrameType.clientAuth.rawValue))
+            conn.nwConnection.cancel()
+            return
+        }
+        let challenge = IdentityManager.authChallengeData(
+            serverNonceHex: conn.localNonceHex,
+            clientNonceHex: hello.nonceHex,
+            serverCertFingerprintHex: identity.certFingerprintHex,
+            sessionId: hello.sessionId
+        )
+        guard IdentityManager.verifyClientAuth(certDER: certDER, signatureDER: sigDER, message: challenge) else {
+            log("CLIENT_AUTH signature verification FAILED for \(hello.name)")
+            sendJSON(to: conn, type: .error, value: ErrorMessage(code: "CERT_MISMATCH", message: "Invalid client auth signature"))
+            conn.nwConnection.cancel()
+            return
+        }
+        let fp = IDroidCrypto.sha256Hex(certDER)
+        conn.peerCertDER = certDER
+        conn.peerFingerprintHex = fp
+        log("CLIENT_AUTH verified for \(hello.name) (id=\(fp.prefix(8)))")
+        proceedAfterClientIdentityVerified(fp: fp, on: conn)
+    }
+
+    private func proceedAfterClientIdentityVerified(fp: String, on conn: ActiveConnection) {
+        guard let hello = conn.hello else { return }
+        let isTrusted = peerStore.isTrusted(fingerprintHex: fp)
 
         if hello.role == .control {
             if isTrusted, let peer = peerStore.peer(forFingerprintHex: fp) {

@@ -57,6 +57,16 @@ public struct PairMessage: Codable, Equatable, Sendable {
     }
 }
 
+public struct ClientAuthMessage: Codable, Equatable, Sendable {
+    public let certDerB64: String
+    public let signatureB64: String
+
+    public init(certDerB64: String, signatureB64: String) {
+        self.certDerB64 = certDerB64
+        self.signatureB64 = signatureB64
+    }
+}
+
 public struct PingPongMessage: Codable, Equatable, Sendable {
     public let tsMs: Int64
 

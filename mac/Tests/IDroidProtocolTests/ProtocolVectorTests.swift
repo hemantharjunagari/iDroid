@@ -199,4 +199,26 @@ struct ProtocolVectorTests {
         #expect(id1.certFingerprintHex == id2.certFingerprintHex)
         #expect(id1.deviceId == id2.deviceId)
     }
+
+    @Test func verifyClientAuthAcceptsValidSignatureAndRejectsTampering() throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("idroid-auth-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let id = try IdentityManager.loadOrCreate(in: tmpDir)
+        var privRef: SecKey?
+        SecIdentityCopyPrivateKey(id.secIdentity, &privRef)
+        let privKey = try #require(privRef)
+
+        let msg = IdentityManager.authChallengeData(
+            serverNonceHex: String(repeating: "aa", count: 32),
+            clientNonceHex: String(repeating: "bb", count: 32),
+            serverCertFingerprintHex: id.certFingerprintHex,
+            sessionId: nil
+        )
+        var err: Unmanaged<CFError>?
+        let sig = try #require(SecKeyCreateSignature(privKey, .ecdsaSignatureMessageX962SHA256, msg as CFData, &err) as Data?)
+
+        #expect(IdentityManager.verifyClientAuth(certDER: id.certDER, signatureDER: sig, message: msg))
+        #expect(!IdentityManager.verifyClientAuth(certDER: id.certDER, signatureDER: sig, message: Data("tampered".utf8)))
+    }
 }

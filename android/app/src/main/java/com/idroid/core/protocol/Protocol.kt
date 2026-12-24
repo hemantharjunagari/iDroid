@@ -29,6 +29,7 @@ enum class FrameType(val code: Byte) {
     PING(0x05),
     PONG(0x06),
     ERROR(0x07),
+    CLIENT_AUTH(0x08),
 
     // Status & Hotspot
     STATUS_UPDATE(0x10),

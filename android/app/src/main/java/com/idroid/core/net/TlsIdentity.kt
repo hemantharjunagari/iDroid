@@ -117,6 +117,28 @@ object TlsIdentity {
         )
     }
 
+    fun authChallengeBytes(
+        serverNonceHex: String,
+        clientNonceHex: String,
+        serverCertFingerprintHex: String,
+        sessionId: String?
+    ): ByteArray {
+        val sid = sessionId ?: ""
+        return "iDroid-v1-auth|${serverNonceHex.lowercase()}|${clientNonceHex.lowercase()}|${serverCertFingerprintHex.lowercase()}|$sid"
+            .toByteArray(Charsets.UTF_8)
+    }
+
+    /**
+     * Signs an auth challenge with the hardware-backed AndroidKeyStore ECDSA P-256 key.
+     * Avoids Conscrypt <-> Network.framework TLS CertificateRequest incompatibilities.
+     */
+    fun signAuthChallenge(identity: Identity, challenge: ByteArray): ByteArray {
+        val sig = java.security.Signature.getInstance("SHA256withECDSA")
+        sig.initSign(identity.privateKey)
+        sig.update(challenge)
+        return sig.sign()
+    }
+
     /**
      * Builds a mutual-TLS SSLContext.
      * Note: server leaf cert fingerprint is captured during handshake and strictly enforced

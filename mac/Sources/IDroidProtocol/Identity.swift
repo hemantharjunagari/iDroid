@@ -61,6 +61,38 @@ public enum IdentityManager {
         return SecCertificateCopyData(leaf) as Data
     }
 
+    public static func authChallengeData(
+        serverNonceHex: String,
+        clientNonceHex: String,
+        serverCertFingerprintHex: String,
+        sessionId: String?
+    ) -> Data {
+        let sid = sessionId ?? ""
+        let text = "iDroid-v1-auth|\(serverNonceHex.lowercased())|\(clientNonceHex.lowercased())|\(serverCertFingerprintHex.lowercased())|\(sid)"
+        return Data(text.utf8)
+    }
+
+    /// Verifies an ASN.1/DER ECDSA P-256 SHA-256 signature against a DER-encoded X.509 certificate.
+    public static func verifyClientAuth(
+        certDER: Data,
+        signatureDER: Data,
+        message: Data
+    ) -> Bool {
+        guard let cert = SecCertificateCreateWithData(nil, certDER as CFData),
+              let pubKey = SecCertificateCopyKey(cert) else {
+            return false
+        }
+        var error: Unmanaged<CFError>?
+        let ok = SecKeyVerifySignature(
+            pubKey,
+            .ecdsaSignatureMessageX962SHA256,
+            message as CFData,
+            signatureDER as CFData,
+            &error
+        )
+        return ok
+    }
+
     private static func loadFromPKCS12(data: Data) throws -> LocalIdentity {
         let options: [String: Any] = [kSecImportExportPassphrase as String: p12Password]
         var items: CFArray?

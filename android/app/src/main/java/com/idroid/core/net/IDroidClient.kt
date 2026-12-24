@@ -11,6 +11,7 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.provider.OpenableColumns
+import android.util.Base64
 import com.idroid.core.protocol.FileChunkPayload
 import com.idroid.core.protocol.FrameStreamDecoder
 import com.idroid.core.protocol.FrameType
@@ -426,6 +427,15 @@ class IDroidClient(
             FrameType.HELLO -> {
                 val serverHello = frame.payloadAsJson()
                 val fp = peerCertFp ?: return closeControlSocket()
+                val serverNonce = serverHello.getString("nonceHex")
+                // Send ECDSA P-256 proof-of-possession over nonces + Mac cert fingerprint.
+                val challenge = TlsIdentity.authChallengeBytes(serverNonce, localNonce, fp, null)
+                val sig = TlsIdentity.signAuthChallenge(identity, challenge)
+                val authObj = JSONObject()
+                    .put("certDerB64", Base64.encodeToString(identity.certificate.encoded, Base64.NO_WRAP))
+                    .put("signatureB64", Base64.encodeToString(sig, Base64.NO_WRAP))
+                sendControlJsonSync(FrameType.CLIENT_AUTH, authObj)
+
                 val trusted = peerStore.findByFingerprint(fp)
                 if (trusted != null) {
                     onAuthenticated(trusted.name)
@@ -434,12 +444,13 @@ class IDroidClient(
                         fpA = identity.certFingerprintHex,
                         fpB = fp,
                         nonceA = localNonce,
-                        nonceB = serverHello.getString("nonceHex")
+                        nonceB = serverNonce
                     )
                     pendingPeerFp = fp
                     pendingPeerHello = serverHello
                     pendingSas = sas
                     _state.value = _state.value.copy(
+                        lastError = null,
                         pendingPairing = PendingPairingState(
                             peerName = serverHello.optString("name", mac.serviceName),
                             deviceId = serverHello.getString("deviceId"),
@@ -559,9 +570,12 @@ class IDroidClient(
             val sslCtx = TlsIdentity.createSSLContext(identity) { peerFp = it }
             val socket = openMutualTlsSocket(sslCtx, mac.host, mac.port)
             socket.use { s ->
-                require(peerFp != null && peerStore.isTrusted(peerFp!!)) { "Untrusted peer on data socket" }
+                val fp = peerFp
+                require(fp != null && peerStore.isTrusted(fp)) { "Untrusted peer on data socket" }
                 val out = BufferedOutputStream(s.getOutputStream(), IDroidConstants.RECOMMENDED_FILE_CHUNK_BYTES)
-                sendHello(out, "file", sessionId)
+                val inp = DataInputStream(s.getInputStream())
+                val clientNonce = sendHelloAndGetNonce(out, "file", sessionId)
+                completeDataSocketAuth(inp, out, fp, clientNonce, sessionId)
                 val buf = ByteArray(IDroidConstants.RECOMMENDED_FILE_CHUNK_BYTES)
                 uris.forEachIndexed { fileIndex, uri ->
                     val hasher = MessageDigest.getInstance("SHA-256")
@@ -598,9 +612,13 @@ class IDroidClient(
             val sslCtx = TlsIdentity.createSSLContext(identity) { peerFp = it }
             val socket = openMutualTlsSocket(sslCtx, mac.host, mac.port)
             socket.use { s ->
-                require(peerFp != null && peerStore.isTrusted(peerFp!!)) { "Untrusted peer on data socket" }
+                val fp = peerFp
+                require(fp != null && peerStore.isTrusted(fp)) { "Untrusted peer on data socket" }
                 val out = BufferedOutputStream(s.getOutputStream())
-                sendHello(out, "file", sessionId)
+                val input = DataInputStream(s.getInputStream())
+                val clientNonce = sendHelloAndGetNonce(out, "file", sessionId)
+                val decoder = FrameStreamDecoder()
+                completeDataSocketAuth(input, out, fp, clientNonce, sessionId, decoder)
                 val destDir = context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
                 val metaByIndex = (0 until files.length()).associate { i ->
                     val o = files.getJSONObject(i)
@@ -609,8 +627,6 @@ class IDroidClient(
                 val totalExpected = metaByIndex.values.sumOf { it.getLong("sizeBytes") }
                 var totalReceived = 0L
                 val writers = mutableMapOf<Int, FileOutputStream>()
-                val input = DataInputStream(s.getInputStream())
-                val decoder = FrameStreamDecoder()
                 val buf = ByteArray(IDroidConstants.RECOMMENDED_FILE_CHUNK_BYTES)
 
                 while (totalReceived < totalExpected) {
@@ -639,7 +655,8 @@ class IDroidClient(
         }
     }
 
-    private fun sendHello(out: BufferedOutputStream, role: String, sessionId: String?) {
+    private fun sendHelloAndGetNonce(out: BufferedOutputStream, role: String, sessionId: String?): String {
+        val nonce = IDroidCrypto.randomNonceHex()
         val hello = JSONObject()
             .put("version", IDroidConstants.PROTOCOL_VERSION)
             .put("role", role)
@@ -648,12 +665,44 @@ class IDroidClient(
             .put("name", Build.MODEL ?: "Android")
             .put("os", "android")
             .put("osVersion", Build.VERSION.RELEASE ?: "16")
-            .put("appVersion", "0.1.0")
+            .put("appVersion", "0.0.1")
             .put("paired", true)
-            .put("nonceHex", IDroidCrypto.randomNonceHex())
+            .put("nonceHex", nonce)
             .put("capabilities", JSONArray(listOf("files", "clipboard", "hotspot")))
         out.write(RawFrame.json(FrameType.HELLO, hello))
         out.flush()
+        return nonce
+    }
+
+    private fun completeDataSocketAuth(
+        input: DataInputStream,
+        out: BufferedOutputStream,
+        serverCertFp: String,
+        clientNonce: String,
+        sessionId: String,
+        decoder: FrameStreamDecoder = FrameStreamDecoder()
+    ) {
+        val buf = ByteArray(4096)
+        while (true) {
+            val n = input.read(buf)
+            if (n <= 0) error("Closed before server HELLO on data socket")
+            decoder.append(buf, 0, n)
+            val frame = decoder.nextFrame() ?: continue
+            if (frame.type == FrameType.HELLO) {
+                val serverNonce = frame.payloadAsJson().getString("nonceHex")
+                val challenge = TlsIdentity.authChallengeBytes(serverNonce, clientNonce, serverCertFp, sessionId)
+                val sig = TlsIdentity.signAuthChallenge(identity, challenge)
+                val auth = JSONObject()
+                    .put("certDerB64", Base64.encodeToString(identity.certificate.encoded, Base64.NO_WRAP))
+                    .put("signatureB64", Base64.encodeToString(sig, Base64.NO_WRAP))
+                out.write(RawFrame.json(FrameType.CLIENT_AUTH, auth))
+                out.flush()
+                return
+            }
+            if (frame.type == FrameType.ERROR) {
+                error(frame.payloadAsJson().optString("message", "Data socket rejected"))
+            }
+        }
     }
 
     private fun sendControlJson(type: FrameType, obj: JSONObject) {

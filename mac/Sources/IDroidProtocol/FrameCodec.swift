@@ -25,6 +25,7 @@ public enum FrameType: UInt8, CaseIterable, Sendable {
     case ping = 0x05
     case pong = 0x06
     case error = 0x07
+    case clientAuth = 0x08
 
     // Status & Hotspot
     case statusUpdate = 0x10

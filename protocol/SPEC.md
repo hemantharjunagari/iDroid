@@ -102,11 +102,15 @@ Both UIs display the 6-digit code; the user taps **Confirm** on both sides.
 
 ### Pairing Sequence
 
+Transport uses TLS 1.2/1.3 (server-authenticated, encrypted with forward secrecy). To avoid `Conscrypt` ↔ `Network.framework` TLS `CertificateRequest` incompatibilities on Android 16, client identity is proved at the application layer with `CLIENT_AUTH` (`0x08`): the client sends its X.509 certificate DER (`certDerB64`) and an ECDSA P-256 SHA-256 signature (`signatureB64`) over `"iDroid-v1-auth|<serverNonceHex>|<clientNonceHex>|<serverCertFingerprintHex>|<sessionId>"` (empty `sessionId` for `control`). Servers that already receive a TLS client certificate may skip `CLIENT_AUTH`.
+
 ```text
 Android                                    macOS
-   | --- TLS 1.3 Connect ------------------> |
+   | --- TLS 1.3/1.2 Connect --------------> |
    | --- HELLO (role=control, nonceA) -----> |
    | <-- HELLO (role=control, nonceB) ------ |
+   | --- CLIENT_AUTH {certDer, sig} -------> |
+   |   [Mac verifies P-256 sig & cert fp]    |
    |   [Both compute & display 6-digit SAS]  |
    | --- PAIR_REQUEST {sasConfirm:true} ---> |
    | <-- PAIR_RESPONSE {accepted:true} ----- |
@@ -128,6 +132,7 @@ If either side declines (`accepted: false` or timeout after 60 s), both discard 
 | `0x05` | Core | `PING` | Keepalive request | JSON | Both |
 | `0x06` | Core | `PONG` | Keepalive response | JSON | Both |
 | `0x07` | Core | `ERROR` | Structured error | JSON | Both |
+| `0x08` | Core | `CLIENT_AUTH` | App-layer ECDSA P-256 proof-of-possession | JSON | Client → Server |
 | `0x10` | Status | `STATUS_UPDATE` | Battery, Wi-Fi, hotspot, power mode | JSON | Android → Mac |
 | `0x11` | Status | `STATUS_REQUEST` | Request immediate snapshot | JSON | Mac → Android |
 | `0x12` | Status | `HOTSPOT_TRIGGER` | Open/toggle hotspot on Android | JSON | Mac → Android |
