@@ -23,17 +23,17 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Cache Android 16 SDK packages
         id: android-sdk-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ${{ env.ANDROID_HOME }}/platforms/android-36
@@ -49,7 +49,7 @@ jobs:
           "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;35.0.0"
 
       - name: Set up Gradle (with dependency & build caching)
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.11.1"
           cache-disabled: false
@@ -64,7 +64,7 @@ jobs:
         run: gradle assembleDebug --no-daemon
 
       - name: Upload Android debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: iDroid-android-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
@@ -77,7 +77,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Show Swift version
         id: swift-version
@@ -86,7 +86,7 @@ jobs:
           echo "hash=$(swift --version | head -n1 | shasum -a 256 | cut -c1-12)" >> "$GITHUB_OUTPUT"
 
       - name: Cache Swift build artifacts
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: mac/.build
           key: macos-swift-${{ runner.os }}-${{ steps.swift-version.outputs.hash }}-${{ hashFiles('mac/Package.swift', 'mac/Sources/**/*.swift', 'mac/Tests/**/*.swift') }}
@@ -107,7 +107,7 @@ jobs:
           ditto -c -k --keepParent iDroid.app iDroid-macOS.zip
 
       - name: Upload macOS app bundle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: iDroid-macOS-app
           path: mac/build/iDroid-macOS.zip
@@ -123,12 +123,12 @@ jobs:
 
     steps:
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist
 
       - name: Create Release and attach builds
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             dist/iDroid-android-debug-apk/app-debug.apk
