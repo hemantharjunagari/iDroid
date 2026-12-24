@@ -134,7 +134,7 @@ class BleHotspotServer(
         }
 
         runCatching {
-            val server = btManager.openGattServer(context, gattCallback) ?: run {
+            val server = btManager?.openGattServer(context, gattCallback) ?: run {
                 onStatusChanged("Could not open BLE GATT server")
                 return
             }
