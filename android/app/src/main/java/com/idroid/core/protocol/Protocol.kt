@@ -18,6 +18,11 @@ object IDroidConstants {
     const val MAX_FILE_CHUNK_BYTES = 262_144             // 256 KiB
     const val IDLE_HEARTBEAT_MS = 30_000L
     const val BATTERY_SAVER_HEARTBEAT_MS = 60_000L
+
+    // Offline BLE Instant Hotspot GATT UUIDs
+    const val BLE_SERVICE_UUID = "6944726f-6964-424c-4501-000000000001"
+    const val BLE_COMMAND_CHAR_UUID = "6944726f-6964-424c-4501-000000000002"
+    const val BLE_STATUS_CHAR_UUID = "6944726f-6964-424c-4501-000000000003"
 }
 
 enum class FrameType(val code: Byte) {
@@ -36,6 +41,7 @@ enum class FrameType(val code: Byte) {
     STATUS_REQUEST(0x11),
     HOTSPOT_TRIGGER(0x12),
     HOTSPOT_INFO(0x13),
+    BLE_KEY_SYNC(0x14),
 
     // Files & Links
     FILE_OFFER(0x20),
@@ -310,6 +316,42 @@ object IDroidCrypto {
             ((digest[2].toLong() and 0xFF) shl 8) or
             (digest[3].toLong() and 0xFF)
         return "%06d".format(value % 1_000_000L)
+    }
+
+    fun hotspotCommandMessage(action: String, nonceHex: String): String =
+        "idroid-hotspot|$action|${nonceHex.lowercase()}"
+
+    fun hmacSha256Hex(keyHex: String, message: String): String {
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        val keySpec = javax.crypto.spec.SecretKeySpec(hexToBytes(keyHex), "HmacSHA256")
+        mac.init(keySpec)
+        return mac.doFinal(message.toByteArray(Charsets.UTF_8)).toHexString()
+    }
+
+    fun verifyHmacConstantTime(keyHex: String, message: String, expectedHex: String): Boolean {
+        val actual = hmacSha256Hex(keyHex, message).toByteArray(Charsets.UTF_8)
+        val expected = expectedHex.lowercase().toByteArray(Charsets.UTF_8)
+        return MessageDigest.isEqual(actual, expected)
+    }
+
+    /**
+     * AES-256-GCM encrypt returning Base64([12B IV][ciphertext+16B tag]) matching Swift CryptoKit.
+     */
+    fun encryptAesGcmBase64(keyHex: String, plaintext: ByteArray): String {
+        val keyBytes = hexToBytes(keyHex)
+        require(keyBytes.size == 32) { "Expected 32-byte AES key" }
+        val iv = ByteArray(12).also { secureRandom.nextBytes(it) }
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            javax.crypto.Cipher.ENCRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec(keyBytes, "AES"),
+            javax.crypto.spec.GCMParameterSpec(128, iv)
+        )
+        val ciphertext = cipher.doFinal(plaintext)
+        val combined = ByteArray(iv.size + ciphertext.size)
+        System.arraycopy(iv, 0, combined, 0, iv.size)
+        System.arraycopy(ciphertext, 0, combined, iv.size, ciphertext.size)
+        return java.util.Base64.getEncoder().encodeToString(combined)
     }
 
     fun ByteArray.toHexString(): String = buildString(size * 2) {

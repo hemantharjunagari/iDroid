@@ -211,6 +211,12 @@ struct PopoverView: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 
+            if let msg = state.bleHotspotStatus {
+                Text(msg)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
             Toggle("Auto-sync Mac clipboard", isOn: $state.autoSyncClipboard)
                 .font(.caption)
         }
@@ -223,6 +229,27 @@ struct PopoverView: View {
                  : "Waiting for your paired phone on the same Wi-Fi…")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+
+            if !state.trustedPeers.isEmpty {
+                Button {
+                    state.triggerBleHotspot(action: "enable")
+                } label: {
+                    Label(
+                        state.bleHotspotBusy ? "Contacting phone (BLE)…" : "Instant Hotspot (Bluetooth)",
+                        systemImage: "personalhotspot"
+                    )
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(state.bleHotspotBusy)
+
+                if let msg = state.bleHotspotStatus {
+                    Text(msg)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
 
             Toggle("Pairing Mode (discoverable)", isOn: Binding(
                 get: { state.pairingMode },

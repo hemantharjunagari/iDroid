@@ -161,6 +161,8 @@ class IDroidClient(
 
     fun trustedPeers(): List<TrustedPeer> = peerStore.allPeers()
 
+    fun sharedPeerStore(): PeerStore = peerStore
+
     fun localDeviceId(): String = identity.deviceId
 
     fun unpairAll() {
@@ -490,6 +492,13 @@ class IDroidClient(
             FrameType.HOTSPOT_TRIGGER -> {
                 val mode = frame.payloadAsJson().optString("mode", "auto")
                 onHotspotTrigger(mode)
+            }
+            FrameType.BLE_KEY_SYNC -> {
+                val keyHex = frame.payloadAsJson().optString("bleKeyHex")
+                val fp = peerCertFp
+                if (fp != null && keyHex.length == 64) {
+                    peerStore.updateBleKey(fp, keyHex)
+                }
             }
             FrameType.LINK_SHARE -> {
                 val o = frame.payloadAsJson()

@@ -221,4 +221,28 @@ struct ProtocolVectorTests {
         #expect(IdentityManager.verifyClientAuth(certDER: id.certDER, signatureDER: sig, message: msg))
         #expect(!IdentityManager.verifyClientAuth(certDER: id.certDER, signatureDER: sig, message: Data("tampered".utf8)))
     }
+
+    @Test func bleHotspotHmacAndAesGcmRoundTrip() throws {
+        let keyHex = String(repeating: "ab", count: 32)
+        let nonce = String(repeating: "cd", count: 16)
+        let msg = IDroidCrypto.hotspotCommandMessage(action: "enable", nonceHex: nonce)
+        let sig1 = try #require(IDroidCrypto.hmacSha256Hex(keyHex: keyHex, message: msg))
+        let sig2 = try #require(IDroidCrypto.hmacSha256Hex(keyHex: keyHex, message: msg))
+        #expect(sig1 == sig2)
+        #expect(sig1.count == 64)
+
+        let secret = Data("{\"ssid\":\"Pixel\",\"pwd\":\"pass1234\"}".utf8)
+        let enc = try #require(IDroidCrypto.encryptAesGcm(keyHex: keyHex, plaintext: secret))
+        let dec = try #require(IDroidCrypto.decryptAesGcm(keyHex: keyHex, combinedBase64: enc))
+        #expect(dec == secret)
+
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("idroid-ble-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let store = PeerStore(fileURL: tmpDir.appendingPathComponent("trusted_peers.json"))
+        let fp = String(repeating: "02", count: 32)
+        store.save(peer: TrustedPeer(deviceId: "0202020202020202", name: "Phone", os: "android", certFingerprintHex: fp))
+        let generated = try #require(store.ensureBleKey(forFingerprintHex: fp))
+        #expect(generated.count == 64)
+        #expect(store.ensureBleKey(forFingerprintHex: fp) == generated)
+    }
 }

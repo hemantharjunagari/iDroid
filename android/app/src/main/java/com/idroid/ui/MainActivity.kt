@@ -44,6 +44,7 @@ import androidx.core.content.ContextCompat
 import com.idroid.core.net.ClientUiState
 import com.idroid.core.net.DiscoveredMac
 import com.idroid.core.service.IDroidService
+import com.idroid.features.hotspot.HotspotController
 
 class MainActivity : ComponentActivity() {
     private var service by mutableStateOf<IDroidService?>(null)
@@ -61,6 +62,12 @@ class MainActivity : ComponentActivity() {
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* service runs regardless */ }
+
+    private val blePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        service?.startBleHotspotServer()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -85,9 +92,15 @@ class MainActivity : ComponentActivity() {
                     if (uris.isNotEmpty()) svc?.client?.sendFiles(uris)
                 }
 
+                val emptyBleFlow = remember { kotlinx.coroutines.flow.MutableStateFlow("BLE inactive") }
+                val bleStatus by (svc?.bleStatus ?: emptyBleFlow).collectAsState()
+
                 IDroidScreen(
                     localId = svc?.client?.localDeviceId()?.take(8) ?: "…",
                     state = uiState,
+                    bleStatus = bleStatus,
+                    onEnableBle = { requestBlePermissions() },
+                    onEnableShizuku = { HotspotController.requestShizukuPermission() },
                     onConnect = { svc?.client?.connect(it) },
                     onConnectByAddress = { svc?.client?.connectByAddress(it) },
                     onConfirmPairing = { svc?.client?.confirmPairing(it) },
@@ -111,6 +124,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun requestBlePermissions() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            blePermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.BLUETOOTH_ADVERTISE,
+                    Manifest.permission.BLUETOOTH_CONNECT
+                )
+            )
+        } else {
+            service?.startBleHotspotServer()
+        }
+    }
+
     override fun onDestroy() {
         runCatching { unbindService(connection) }
         super.onDestroy()
@@ -121,6 +147,9 @@ class MainActivity : ComponentActivity() {
 private fun IDroidScreen(
     localId: String,
     state: ClientUiState,
+    bleStatus: String,
+    onEnableBle: () -> Unit,
+    onEnableShizuku: () -> Unit,
     onConnect: (DiscoveredMac) -> Unit,
     onConnectByAddress: (String) -> Unit,
     onConfirmPairing: (Boolean) -> Unit,
@@ -224,6 +253,28 @@ private fun IDroidScreen(
             state.lastError?.let {
                 Spacer(Modifier.height(4.dp))
                 Text("Note: $it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+
+            Spacer(Modifier.height(4.dp))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Offline Instant Hotspot (BLE)", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Status: $bleStatus • " +
+                            when {
+                                HotspotController.isShizukuGranted() -> "Shizuku silent toggle active"
+                                HotspotController.isShizukuAvailable() -> "Shizuku detected (tap to grant)"
+                                else -> "1-tap notification fallback"
+                            },
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onEnableBle) { Text("Enable BLE") }
+                        if (HotspotController.isShizukuAvailable() && !HotspotController.isShizukuGranted()) {
+                            Button(onClick = onEnableShizuku) { Text("Grant Shizuku") }
+                        }
+                    }
+                }
             }
         }
     }

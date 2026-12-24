@@ -14,6 +14,11 @@ public enum IDroidConstants {
     public static let batterySaverHeartbeatSeconds: TimeInterval = 60
     public static let pongTimeoutSeconds: TimeInterval = 10
     public static let maxMissedPongs: Int = 3
+
+    // Offline BLE Instant Hotspot GATT UUIDs
+    public static let bleServiceUUID = "6944726F-6964-424C-4501-000000000001"
+    public static let bleCommandCharUUID = "6944726F-6964-424C-4501-000000000002"
+    public static let bleStatusCharUUID = "6944726F-6964-424C-4501-000000000003"
 }
 
 public enum FrameType: UInt8, CaseIterable, Sendable {
@@ -32,6 +37,7 @@ public enum FrameType: UInt8, CaseIterable, Sendable {
     case statusRequest = 0x11
     case hotspotTrigger = 0x12
     case hotspotInfo = 0x13
+    case bleKeySync = 0x14
 
     // Files & Links
     case fileOffer = 0x20
@@ -317,6 +323,42 @@ public enum IDroidCrypto {
             | (UInt32(digest[2]) << 8)
             | UInt32(digest[3])
         return String(format: "%06u", value % 1_000_000)
+    }
+
+    public static func hmacSha256Hex(keyHex: String, message: String) -> String? {
+        guard let keyData = Data(hexString: keyHex) else { return nil }
+        let key = SymmetricKey(data: keyData)
+        let mac = HMAC<SHA256>.authenticationCode(for: Data(message.utf8), using: key)
+        return Data(mac).hexString
+    }
+
+    public static func hotspotCommandMessage(action: String, nonceHex: String) -> String {
+        "idroid-hotspot|\(action)|\(nonceHex.lowercased())"
+    }
+
+    /// AES-256-GCM decrypt matching Android's [12B IV][ciphertext+16B tag] Base64 format.
+    public static func decryptAesGcm(keyHex: String, combinedBase64: String) -> Data? {
+        guard let keyData = Data(hexString: keyHex),
+              keyData.count == 32,
+              let combined = Data(base64Encoded: combinedBase64),
+              combined.count > 28 else {
+            return nil
+        }
+        let key = SymmetricKey(data: keyData)
+        guard let box = try? AES.GCM.SealedBox(combined: combined) else {
+            return nil
+        }
+        return try? AES.GCM.open(box, using: key)
+    }
+
+    public static func encryptAesGcm(keyHex: String, plaintext: Data) -> String? {
+        guard let keyData = Data(hexString: keyHex), keyData.count == 32 else { return nil }
+        let key = SymmetricKey(data: keyData)
+        guard let box = try? AES.GCM.seal(plaintext, using: key),
+              let combined = box.combined else {
+            return nil
+        }
+        return combined.base64EncodedString()
     }
 }
 

@@ -42,6 +42,8 @@ cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
     <true/>
     <key>NSLocalNetworkUsageDescription</key>
     <string>iDroid connects securely to your Android phone over your local Wi-Fi network.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>iDroid uses Bluetooth LE on demand to wake your paired Android phone's mobile hotspot when there is no Wi-Fi.</string>
     <key>NSBonjourServices</key>
     <array>
         <string>_idroid._tcp</string>

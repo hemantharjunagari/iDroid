@@ -148,6 +148,14 @@ public struct HotspotInfoMessage: Codable, Equatable, Sendable {
     }
 }
 
+public struct BleKeySyncMessage: Codable, Equatable, Sendable {
+    public let bleKeyHex: String
+
+    public init(bleKeyHex: String) {
+        self.bleKeyHex = bleKeyHex.lowercased()
+    }
+}
+
 public struct FileMetadata: Codable, Equatable, Sendable {
     public let fileIndex: UInt32
     public let name: String

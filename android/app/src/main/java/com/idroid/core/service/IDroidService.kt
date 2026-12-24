@@ -14,13 +14,19 @@ import android.content.IntentFilter
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Binder
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import com.idroid.core.net.IDroidClient
 import com.idroid.core.net.IncomingLink
+import com.idroid.features.hotspot.BleHotspotServer
+import com.idroid.features.hotspot.HotspotController
 import com.idroid.ui.MainActivity
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
 
 class IDroidService : Service() {
@@ -31,6 +37,11 @@ class IDroidService : Service() {
     private val binder = LocalBinder()
     lateinit var client: IDroidClient
         private set
+    private lateinit var bleServer: BleHotspotServer
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val _bleStatus = MutableStateFlow("BLE inactive")
+    val bleStatus: StateFlow<String> = _bleStatus
 
     private var lastBatteryPercent = -1
     private var lastCharging = false
@@ -58,12 +69,24 @@ class IDroidService : Service() {
         client = IDroidClient(
             context = this,
             statusProvider = { buildStatusJson() },
-            onHotspotTrigger = { openHotspotSettingsNotification() },
+            onHotspotTrigger = { HotspotController.triggerHotspot(this, "enable") },
             onLinkReceived = { showLinkNotification(it) },
             onClipboardReceived = { copyToClipboard(it) }
         )
         client.start()
+
+        bleServer = BleHotspotServer(
+            context = this,
+            peerStore = client.sharedPeerStore(),
+            onStatusChanged = { msg -> _bleStatus.value = msg }
+        )
+        bleServer.start()
+
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+    }
+
+    fun startBleHotspotServer() {
+        bleServer.start()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -78,6 +101,7 @@ class IDroidService : Service() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(batteryReceiver) }
+        bleServer.stop()
         client.stop()
         super.onDestroy()
     }
@@ -106,25 +130,13 @@ class IDroidService : Service() {
     }
 
     private fun copyToClipboard(text: String) {
-        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("iDroid", text))
-    }
-
-    private fun openHotspotSettingsNotification() {
-        val settingsIntent = Intent(Settings.ACTION_WIRELESS_SETTINGS)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val pi = PendingIntent.getActivity(
-            this, 10, settingsIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val notif = NotificationCompat.Builder(this, CHANNEL_EVENTS)
-            .setSmallIcon(android.R.drawable.ic_menu_share)
-            .setContentTitle("Enable Mobile Hotspot")
-            .setContentText("Tap to open Hotspot settings (requested by Mac)")
-            .setContentIntent(pi)
-            .setAutoCancel(true)
-            .build()
-        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(101, notif)
+        // ClipboardManager must be called on the main thread.
+        mainHandler.post {
+            runCatching {
+                val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("iDroid", text))
+            }
+        }
     }
 
     private fun showLinkNotification(link: IncomingLink) {

@@ -273,14 +273,22 @@ public final class IDroidServer {
             self.sendJSON(to: conn, type: .pairResponse, value: PairMessage(accepted: accepted, sasCode: sas))
 
             if accepted {
-                let peer = TrustedPeer(deviceId: hello.deviceId, name: hello.name, os: hello.os, certFingerprintHex: fp)
+                let bleKey = IDroidCrypto.randomNonceHex(byteCount: 32)
+                let peer = TrustedPeer(
+                    deviceId: hello.deviceId,
+                    name: hello.name,
+                    os: hello.os,
+                    certFingerprintHex: fp,
+                    bleKeyHex: bleKey
+                )
                 self.peerStore.save(peer: peer)
                 conn.isAuthenticated = true
                 conn.isAwaitingPairing = false
                 self.pairingModeEnabled = false
                 self.updateBonjourService()
                 self.promoteControlConnection(conn, peer: peer)
-                self.log("Paired with \(peer.name) (\(peer.deviceId))")
+                self.sendJSON(to: conn, type: .bleKeySync, value: BleKeySyncMessage(bleKeyHex: bleKey))
+                self.log("Paired with \(peer.name) (\(peer.deviceId)) + synced BLE hotspot key")
             } else {
                 conn.nwConnection.cancel()
                 self.log("Rejected pairing with \(hello.name)")
@@ -747,6 +755,9 @@ public final class IDroidServer {
             if isTrusted, let peer = peerStore.peer(forFingerprintHex: fp) {
                 conn.isAuthenticated = true
                 promoteControlConnection(conn, peer: peer)
+                if let bleKey = peerStore.ensureBleKey(forFingerprintHex: fp) {
+                    sendJSON(to: conn, type: .bleKeySync, value: BleKeySyncMessage(bleKeyHex: bleKey))
+                }
                 sendJSON(to: conn, type: .statusRequest, value: [String: String]())
                 log("Trusted peer connected: \(peer.name)")
             } else if pairingModeEnabled {

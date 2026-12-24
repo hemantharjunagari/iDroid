@@ -137,6 +137,7 @@ If either side declines (`accepted: false` or timeout after 60 s), both discard 
 | `0x11` | Status | `STATUS_REQUEST` | Request immediate snapshot | JSON | Mac → Android |
 | `0x12` | Status | `HOTSPOT_TRIGGER` | Open/toggle hotspot on Android | JSON | Mac → Android |
 | `0x13` | Status | `HOTSPOT_INFO` | Hotspot state/result | JSON | Android → Mac |
+| `0x14` | Status | `BLE_KEY_SYNC` | Sync 32-byte secret for offline BLE Hotspot | JSON | Mac → Android |
 | `0x20` | Files | `FILE_OFFER` | Metadata for incoming file(s) | JSON | Both |
 | `0x21` | Files | `FILE_ACCEPT` | Accept transfer & supply `sessionId` | JSON | Both |
 | `0x22` | Files | `FILE_REJECT` | Decline transfer | JSON | Both |
@@ -241,6 +242,17 @@ Standard codes: `VERSION_MISMATCH`, `INVALID_FRAME`, `UNPAIRED`, `CERT_MISMATCH`
 ```json
 { "enabled": false, "requiresUserAction": true, "message": "Opened Hotspot settings on phone" }
 ```
+
+**`BLE_KEY_SYNC` (`0x14`)** — sent over encrypted TLS control socket after pairing / reconnect so both devices share a secret for offline BLE Instant Hotspot (no Wi-Fi/internet required).
+```json
+{ "bleKeyHex": "64-lowercase-hex-chars" }
+```
+
+### Offline BLE Instant Hotspot (GATT)
+- **Service UUID:** `6944726F-6964-424C-4501-000000000001`
+- **Command Char (Write):** `6944726F-6964-424C-4501-000000000002`
+- **Status Char (Read/Notify):** `6944726F-6964-424C-4501-000000000003`
+- Flow: Mac scans **on demand only** → writes `{"op":"challenge"}` → Android notifies `{"op":"nonce","n":"<32hex>"}` (single-use, 15s TTL) → Mac writes `{"op":"hotspot","action":"enable|disable|status","n":"<nonce>","sig":"<hmacSha256Hex>"}` over `"idroid-hotspot|<action>|<nonce>"` → Android verifies HMAC in constant time, toggles via **Shizuku** (silent, no root) or posts a 1-tap Hotspot settings notification fallback, and returns `{"op":"result","ok":true,"mode":"shizuku|prompt","enabled":...,"msg":"...","creds":"<base64 aes-256-gcm([12B IV][ct+16B tag])>"}` so Mac can auto-join via `CoreWLAN`.
 
 ### 6.3 File & Link Sharing
 

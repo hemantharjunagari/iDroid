@@ -6,19 +6,22 @@ public struct TrustedPeer: Codable, Equatable, Sendable {
     public let os: String
     public let certFingerprintHex: String
     public let pairedAtMs: Int64
+    public var bleKeyHex: String?
 
     public init(
         deviceId: String,
         name: String,
         os: String,
         certFingerprintHex: String,
-        pairedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+        pairedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        bleKeyHex: String? = nil
     ) {
         self.deviceId = deviceId
         self.name = name
         self.os = os
         self.certFingerprintHex = certFingerprintHex.lowercased()
         self.pairedAtMs = pairedAtMs
+        self.bleKeyHex = bleKeyHex?.lowercased()
     }
 }
 
@@ -63,6 +66,21 @@ public final class PeerStore {
         queue.sync {
             peers.removeValue(forKey: fingerprintHex.lowercased())
             persistLocked()
+        }
+    }
+
+    public func ensureBleKey(forFingerprintHex fingerprintHex: String) -> String? {
+        queue.sync {
+            let key = fingerprintHex.lowercased()
+            guard var peer = peers[key] else { return nil }
+            if let existing = peer.bleKeyHex, existing.count == 64 {
+                return existing
+            }
+            let generated = IDroidCrypto.randomNonceHex(byteCount: 32)
+            peer.bleKeyHex = generated
+            peers[key] = peer
+            persistLocked()
+            return generated
         }
     }
 

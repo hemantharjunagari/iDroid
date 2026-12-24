@@ -18,6 +18,8 @@ final class AppState: ObservableObject, IDroidServerDelegate {
     @Published var pendingPairing: PendingPairing?
 
     @Published var phoneStatus: StatusUpdateMessage?
+    @Published var bleHotspotStatus: String?
+    @Published var bleHotspotBusy = false
     @Published var incomingOffer: IncomingFileOffer?
     @Published var transfers: [FileTransferProgress] = []
     @Published var recentLink: LinkShareMessage?
@@ -33,6 +35,7 @@ final class AppState: ObservableObject, IDroidServerDelegate {
     let identity: LocalIdentity?
     let peerStore: PeerStore
     private let server: IDroidServer?
+    private let bleHotspot = BleHotspotClient()
 
     private var clipboardTimer: Timer?
     private var lastPasteboardCount: Int = NSPasteboard.general.changeCount
@@ -113,7 +116,29 @@ final class AppState: ObservableObject, IDroidServerDelegate {
     }
 
     func triggerHotspot() {
-        server?.triggerHotspot(mode: "auto")
+        if isConnected {
+            server?.triggerHotspot(mode: "auto")
+            bleHotspotStatus = "Requested hotspot over Wi-Fi"
+        } else {
+            triggerBleHotspot(action: "enable")
+        }
+    }
+
+    func triggerBleHotspot(action: String = "enable") {
+        let peers = peerStore.allPeers()
+        guard let peer = peers.first,
+              let bleKey = peerStore.ensureBleKey(forFingerprintHex: peer.certFingerprintHex) else {
+            bleHotspotStatus = "Pair your phone over Wi-Fi once first to enable offline BLE Hotspot."
+            return
+        }
+        bleHotspotBusy = true
+        bleHotspot.trigger(action: action, bleKeyHex: bleKey) { [weak self] msg, done in
+            Task { @MainActor in
+                self?.bleHotspotStatus = msg
+                if done { self?.bleHotspotBusy = false }
+                self?.appendLog("BLE Hotspot: \(msg)")
+            }
+        }
     }
 
     func openLink(_ link: LinkShareMessage) {

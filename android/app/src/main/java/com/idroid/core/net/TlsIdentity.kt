@@ -30,7 +30,8 @@ data class TrustedPeer(
     val name: String,
     val os: String,
     val certFingerprintHex: String,
-    val pairedAtMs: Long
+    val pairedAtMs: Long,
+    val bleKeyHex: String? = null
 )
 
 class PeerStore(context: Context) {
@@ -48,7 +49,8 @@ class PeerStore(context: Context) {
                         name = o.getString("name"),
                         os = o.getString("os"),
                         certFingerprintHex = o.getString("certFingerprintHex").lowercase(),
-                        pairedAtMs = o.getLong("pairedAtMs")
+                        pairedAtMs = o.getLong("pairedAtMs"),
+                        bleKeyHex = if (o.isNull("bleKeyHex") || !o.has("bleKeyHex")) null else o.optString("bleKeyHex")
                     )
                 )
             }
@@ -61,11 +63,24 @@ class PeerStore(context: Context) {
     fun isTrusted(fpHex: String): Boolean = findByFingerprint(fpHex) != null
 
     fun save(peer: TrustedPeer) {
+        val existing = findByFingerprint(peer.certFingerprintHex)
+        val merged = peer.copy(
+            certFingerprintHex = peer.certFingerprintHex.lowercase(),
+            bleKeyHex = peer.bleKeyHex ?: existing?.bleKeyHex
+        )
         val updated = allPeers()
-            .filterNot { it.certFingerprintHex.equals(peer.certFingerprintHex, ignoreCase = true) }
-            .plus(peer.copy(certFingerprintHex = peer.certFingerprintHex.lowercase()))
+            .filterNot { it.certFingerprintHex.equals(merged.certFingerprintHex, ignoreCase = true) }
+            .plus(merged)
         persist(updated)
     }
+
+    fun updateBleKey(fpHex: String, bleKeyHex: String) {
+        val peer = findByFingerprint(fpHex) ?: return
+        save(peer.copy(bleKeyHex = bleKeyHex.lowercase()))
+    }
+
+    fun activeBleKeys(): List<String> =
+        allPeers().mapNotNull { it.bleKeyHex?.takeIf { k -> k.length == 64 } }
 
     fun removeAll() {
         prefs.edit().remove("peers").apply()
@@ -81,6 +96,7 @@ class PeerStore(context: Context) {
                     .put("os", p.os)
                     .put("certFingerprintHex", p.certFingerprintHex)
                     .put("pairedAtMs", p.pairedAtMs)
+                    .put("bleKeyHex", p.bleKeyHex ?: JSONObject.NULL)
             )
         }
         prefs.edit().putString("peers", arr.toString()).apply()
