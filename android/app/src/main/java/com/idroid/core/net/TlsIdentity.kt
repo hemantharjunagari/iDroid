@@ -20,8 +20,9 @@ import java.util.Calendar
 import java.util.Date
 import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLEngine
 import javax.net.ssl.X509ExtendedKeyManager
-import javax.net.ssl.X509TrustManager
+import javax.net.ssl.X509ExtendedTrustManager
 import javax.security.auth.x500.X500Principal
 
 data class TrustedPeer(
@@ -132,25 +133,36 @@ object TlsIdentity {
             override fun chooseClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, socket: Socket?): String =
                 KEY_ALIAS
 
+            // Required on Android 16 (ConscryptEngineSocket calls the SSLEngine variant; base class returns null!)
+            override fun chooseEngineClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, engine: SSLEngine?): String =
+                KEY_ALIAS
+
             override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?): Array<String>? = null
             override fun chooseServerAlias(keyType: String?, issuers: Array<out Principal>?, socket: Socket?): String? = null
+            override fun chooseEngineServerAlias(keyType: String?, issuers: Array<out Principal>?, engine: SSLEngine?): String? = null
             override fun getCertificateChain(alias: String?): Array<X509Certificate>? =
                 if (alias == KEY_ALIAS) arrayOf(identity.certificate) else null
             override fun getPrivateKey(alias: String?): PrivateKey? =
                 if (alias == KEY_ALIAS) identity.privateKey else null
         }
 
-        val trustManager = object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
-            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+        val trustManager = object : X509ExtendedTrustManager() {
+            private fun captureLeaf(chain: Array<out X509Certificate>?) {
                 val leaf = chain?.firstOrNull()
                     ?: throw java.security.cert.CertificateException("Missing server certificate")
                 onPeerCertFingerprint(IDroidCrypto.sha256Hex(leaf.encoded))
             }
+
+            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) = Unit
+            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) = Unit
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = captureLeaf(chain)
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) = captureLeaf(chain)
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) = captureLeaf(chain)
             override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
         }
 
-        return SSLContext.getInstance("TLSv1.3").apply {
+        return SSLContext.getInstance("TLS").apply {
             init(arrayOf<KeyManager>(keyManager), arrayOf(trustManager), SecureRandom())
         }
     }

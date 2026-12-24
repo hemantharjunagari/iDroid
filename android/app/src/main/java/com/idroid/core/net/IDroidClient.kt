@@ -35,6 +35,7 @@ import java.io.FileOutputStream
 import java.net.InetAddress
 import java.net.Inet4Address
 import java.net.InetSocketAddress
+import java.net.Socket
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLSocket
@@ -349,17 +350,28 @@ class IDroidClient(
         discoveryActive = false
     }
 
+    private fun openMutualTlsSocket(
+        sslCtx: javax.net.ssl.SSLContext,
+        host: InetAddress,
+        port: Int
+    ): SSLSocket {
+        val raw = Socket().apply {
+            tcpNoDelay = true
+            connect(InetSocketAddress(host, port), 10_000)
+        }
+        return (sslCtx.socketFactory.createSocket(raw, host.hostAddress, port, true) as SSLSocket).apply {
+            tcpNoDelay = true
+            enabledProtocols = arrayOf("TLSv1.3", "TLSv1.2").filter { it in supportedProtocols }.toTypedArray()
+            startHandshake()
+        }
+    }
+
     private suspend fun runControlSession(mac: DiscoveredMac) {
         val peerCertFp = AtomicReference<String?>(null)
         val localNonce = IDroidCrypto.randomNonceHex()
         try {
             val sslCtx = TlsIdentity.createSSLContext(identity) { fp -> peerCertFp.set(fp) }
-            val socket = (sslCtx.socketFactory.createSocket() as SSLSocket).apply {
-                tcpNoDelay = true
-                enabledProtocols = arrayOf("TLSv1.3")
-                connect(InetSocketAddress(mac.host, mac.port), 10_000)
-                startHandshake()
-            }
+            val socket = openMutualTlsSocket(sslCtx, mac.host, mac.port)
             controlSocket = socket
             val out = BufferedOutputStream(socket.getOutputStream())
             controlOut = out
@@ -545,11 +557,7 @@ class IDroidClient(
         var peerFp: String? = null
         try {
             val sslCtx = TlsIdentity.createSSLContext(identity) { peerFp = it }
-            val socket = (sslCtx.socketFactory.createSocket() as SSLSocket).apply {
-                enabledProtocols = arrayOf("TLSv1.3")
-                connect(InetSocketAddress(mac.host, mac.port), 10_000)
-                startHandshake()
-            }
+            val socket = openMutualTlsSocket(sslCtx, mac.host, mac.port)
             socket.use { s ->
                 require(peerFp != null && peerStore.isTrusted(peerFp!!)) { "Untrusted peer on data socket" }
                 val out = BufferedOutputStream(s.getOutputStream(), IDroidConstants.RECOMMENDED_FILE_CHUNK_BYTES)
@@ -588,11 +596,7 @@ class IDroidClient(
         var peerFp: String? = null
         try {
             val sslCtx = TlsIdentity.createSSLContext(identity) { peerFp = it }
-            val socket = (sslCtx.socketFactory.createSocket() as SSLSocket).apply {
-                enabledProtocols = arrayOf("TLSv1.3")
-                connect(InetSocketAddress(mac.host, mac.port), 10_000)
-                startHandshake()
-            }
+            val socket = openMutualTlsSocket(sslCtx, mac.host, mac.port)
             socket.use { s ->
                 require(peerFp != null && peerStore.isTrusted(peerFp!!)) { "Untrusted peer on data socket" }
                 val out = BufferedOutputStream(s.getOutputStream())
