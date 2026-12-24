@@ -118,7 +118,7 @@ class IDroidService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notif = NotificationCompat.Builder(this, CHANNEL_EVENTS)
-            .setSmallIcon(android.R.drawable.stat_sys_tether_wifi)
+            .setSmallIcon(android.R.drawable.ic_menu_share)
             .setContentTitle("Enable Mobile Hotspot")
             .setContentText("Tap to open Hotspot settings (requested by Mac)")
             .setContentIntent(pi)
