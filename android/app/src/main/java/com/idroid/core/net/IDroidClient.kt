@@ -8,6 +8,7 @@ import android.net.NetworkRequest
 import android.net.Uri
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.provider.OpenableColumns
 import com.idroid.core.protocol.FileChunkPayload
@@ -32,8 +33,10 @@ import java.io.DataInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.InetAddress
+import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLSocket
 
 data class DiscoveredMac(
@@ -84,6 +87,10 @@ class IDroidClient(
 
     private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
     private val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    private val multicastLock: WifiManager.MulticastLock? =
+        (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)
+            ?.createMulticastLock("idroid-mdns")
+            ?.apply { setReferenceCounted(false) }
 
     private var discoveryActive = false
     private var controlSocket: SSLSocket? = null
@@ -168,6 +175,34 @@ class IDroidClient(
         controlJob = scope.launch { runControlSession(mac) }
     }
 
+    /**
+     * Direct IP:port fallback (works reliably even over Android's own Wi-Fi hotspot).
+     */
+    fun connectByAddress(addressInput: String) {
+        val trimmed = addressInput.trim()
+        if (trimmed.isEmpty()) return
+        val parts = trimmed.split(":")
+        val hostStr = parts[0].trim()
+        val port = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: IDroidConstants.DEFAULT_PORT
+        _state.value = _state.value.copy(lastError = "Connecting to $hostStr:$port…")
+        scope.launch {
+            try {
+                val inet = InetAddress.getByName(hostStr)
+                connect(
+                    DiscoveredMac(
+                        serviceName = "$hostStr:$port",
+                        host = inet,
+                        port = port,
+                        deviceId = null,
+                        pairable = true
+                    )
+                )
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(lastError = "Bad address '$trimmed': ${e.message}")
+            }
+        }
+    }
+
     fun confirmPairing(accepted: Boolean) {
         val sas = pendingSas ?: return
         val fp = pendingPeerFp ?: return
@@ -247,36 +282,60 @@ class IDroidClient(
 
     @Suppress("DEPRECATION")
     private fun resolveService(serviceInfo: NsdServiceInfo) {
-        nsdManager.resolveService(serviceInfo, object : NsdManager.ResolveListener {
-            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = Unit
-            override fun onServiceResolved(info: NsdServiceInfo) {
-                val host = info.host ?: return
-                val idBytes = info.attributes["id"]
-                val pairBytes = info.attributes["pair"]
-                val mac = DiscoveredMac(
-                    serviceName = info.serviceName,
-                    host = host,
-                    port = info.port,
-                    deviceId = idBytes?.toString(Charsets.UTF_8),
-                    pairable = pairBytes?.toString(Charsets.UTF_8) == "1"
-                )
-                val updated = _state.value.discoveredMacs
-                    .filterNot { it.serviceName == mac.serviceName }
-                    .plus(mac)
-                _state.value = _state.value.copy(discoveredMacs = updated)
-
-                // Auto-connect to already paired Mac without user action.
-                if (!_state.value.connected && mac.deviceId != null &&
-                    peerStore.allPeers().any { it.deviceId == mac.deviceId }
-                ) {
-                    connect(mac)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val cb = object : NsdManager.ServiceInfoCallback {
+                override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) = Unit
+                override fun onServiceUpdated(info: NsdServiceInfo) {
+                    val addrs = info.hostAddresses
+                    // Prefer IPv4 so we never try an unscoped link-local IPv6 address.
+                    val preferred = addrs.firstOrNull { it is Inet4Address } ?: addrs.firstOrNull() ?: return
+                    recordDiscoveredMac(info.serviceName, preferred, info.port, info.attributes)
+                    runCatching { nsdManager.unregisterServiceInfoCallback(this) }
                 }
+                override fun onServiceLost() = Unit
+                override fun onServiceInfoCallbackUnregistered() = Unit
             }
-        })
+            runCatching { nsdManager.registerServiceInfoCallback(serviceInfo, { it.run() }, cb) }
+        } else {
+            nsdManager.resolveService(serviceInfo, object : NsdManager.ResolveListener {
+                override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = Unit
+                override fun onServiceResolved(info: NsdServiceInfo) {
+                    val host = info.host ?: return
+                    recordDiscoveredMac(info.serviceName, host, info.port, info.attributes)
+                }
+            })
+        }
+    }
+
+    private fun recordDiscoveredMac(
+        serviceName: String,
+        host: InetAddress,
+        port: Int,
+        attributes: Map<String, ByteArray?>
+    ) {
+        val mac = DiscoveredMac(
+            serviceName = serviceName,
+            host = host,
+            port = port,
+            deviceId = attributes["id"]?.toString(Charsets.UTF_8),
+            pairable = attributes["pair"]?.toString(Charsets.UTF_8) == "1"
+        )
+        val updated = _state.value.discoveredMacs
+            .filterNot { it.serviceName == mac.serviceName }
+            .plus(mac)
+        _state.value = _state.value.copy(discoveredMacs = updated)
+
+        // Auto-connect to already paired Mac without user action.
+        if (!_state.value.connected && mac.deviceId != null &&
+            peerStore.allPeers().any { it.deviceId == mac.deviceId }
+        ) {
+            connect(mac)
+        }
     }
 
     private fun startDiscovery() {
         if (discoveryActive) return
+        runCatching { multicastLock?.acquire() }
         runCatching {
             nsdManager.discoverServices(IDroidConstants.SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discoveryListener)
             discoveryActive = true
@@ -286,14 +345,15 @@ class IDroidClient(
     private fun stopDiscovery() {
         if (!discoveryActive) return
         runCatching { nsdManager.stopServiceDiscovery(discoveryListener) }
+        runCatching { if (multicastLock?.isHeld == true) multicastLock.release() }
         discoveryActive = false
     }
 
     private suspend fun runControlSession(mac: DiscoveredMac) {
-        var peerCertFp: String? = null
+        val peerCertFp = AtomicReference<String?>(null)
         val localNonce = IDroidCrypto.randomNonceHex()
         try {
-            val sslCtx = TlsIdentity.createSSLContext(identity) { fp -> peerCertFp = fp }
+            val sslCtx = TlsIdentity.createSSLContext(identity) { fp -> peerCertFp.set(fp) }
             val socket = (sslCtx.socketFactory.createSocket() as SSLSocket).apply {
                 tcpNoDelay = true
                 enabledProtocols = arrayOf("TLSv1.3")
@@ -304,6 +364,7 @@ class IDroidClient(
             val out = BufferedOutputStream(socket.getOutputStream())
             controlOut = out
 
+            val fp = peerCertFp.get()
             val hello = JSONObject()
                 .put("version", IDroidConstants.PROTOCOL_VERSION)
                 .put("role", "control")
@@ -312,8 +373,8 @@ class IDroidClient(
                 .put("name", Build.MODEL ?: "Android")
                 .put("os", "android")
                 .put("osVersion", Build.VERSION.RELEASE ?: "16")
-                .put("appVersion", "0.1.0")
-                .put("paired", peerCertFp != null && peerStore.isTrusted(peerCertFp!!))
+                .put("appVersion", "0.0.1")
+                .put("paired", fp != null && peerStore.isTrusted(fp))
                 .put("nonceHex", localNonce)
                 .put("capabilities", JSONArray(listOf("files", "clipboard", "hotspot")))
 
@@ -332,11 +393,11 @@ class IDroidClient(
                 decoder.append(readBuf, 0, n)
                 while (true) {
                     val frame = decoder.nextFrame() ?: break
-                    handleControlFrame(frame, peerCertFp, localNonce, mac)
+                    handleControlFrame(frame, peerCertFp.get(), localNonce, mac)
                 }
             }
         } catch (e: Exception) {
-            _state.value = _state.value.copy(lastError = e.message)
+            _state.value = _state.value.copy(lastError = "${e.javaClass.simpleName}: ${e.message}")
         } finally {
             closeControlSocket()
             scheduleReconnectIfNeeded()

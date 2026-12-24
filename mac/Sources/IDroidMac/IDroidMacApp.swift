@@ -58,6 +58,8 @@ struct PopoverView: View {
             }
 
             Divider()
+            logsSection
+            Divider()
             footerSection
         }
         .padding(14)
@@ -77,9 +79,11 @@ struct PopoverView: View {
                 Text("iDroid")
                     .font(.headline)
                 if let port = state.listeningPort {
-                    Text("Listening on port \(port) • ID \(state.identity?.deviceId.prefix(8) ?? "—")")
-                        .font(.caption2)
+                    let hostText = state.localIPAddress.map { "\($0):\(port)" } ?? "port \(port)"
+                    Text("\(hostText) • ID \(state.identity?.deviceId.prefix(8) ?? "—")")
+                        .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
                 } else if let err = state.serverError {
                     Text(err)
                         .font(.caption2)
@@ -248,6 +252,24 @@ struct PopoverView: View {
                 }
             }
         }
+    }
+
+    private var logsSection: some View {
+        DisclosureGroup("Logs (\(state.logs.count))", isExpanded: $state.showLogs) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(state.logs.indices, id: \.self) { i in
+                        Text(state.logs[i])
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+            .frame(maxHeight: 90)
+        }
+        .font(.caption)
     }
 
     private var footerSection: some View {

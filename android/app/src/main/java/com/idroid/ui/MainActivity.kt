@@ -26,12 +26,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
@@ -87,6 +89,7 @@ class MainActivity : ComponentActivity() {
                     localId = svc?.client?.localDeviceId()?.take(8) ?: "…",
                     state = uiState,
                     onConnect = { svc?.client?.connect(it) },
+                    onConnectByAddress = { svc?.client?.connectByAddress(it) },
                     onConfirmPairing = { svc?.client?.confirmPairing(it) },
                     onSendFiles = { filePicker.launch(arrayOf("*/*")) },
                     onSendClipboard = { sendCurrentClipboard(svc) },
@@ -119,11 +122,13 @@ private fun IDroidScreen(
     localId: String,
     state: ClientUiState,
     onConnect: (DiscoveredMac) -> Unit,
+    onConnectByAddress: (String) -> Unit,
     onConfirmPairing: (Boolean) -> Unit,
     onSendFiles: () -> Unit,
     onSendClipboard: () -> Unit,
     onUnpair: () -> Unit
 ) {
+    var manualAddress by remember { mutableStateOf("") }
     Scaffold { padding ->
         Column(
             modifier = Modifier
@@ -183,13 +188,35 @@ private fun IDroidScreen(
                                 Column {
                                     Text(mac.serviceName, fontWeight = FontWeight.Medium)
                                     Text(
-                                        if (mac.pairable) "Ready to pair" else "Paired only",
+                                        "${mac.host.hostAddress}:${mac.port} • " +
+                                            if (mac.pairable) "Ready to pair" else "Paired only",
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
                                 Button(onClick = { onConnect(mac) }) { Text("Connect") }
                             }
                         }
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+                Text("Or connect directly by IP (hotspot fallback)", style = MaterialTheme.typography.titleSmall)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = manualAddress,
+                        onValueChange = { manualAddress = it },
+                        placeholder = { Text("192.168.1.10:47821") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = { onConnectByAddress(manualAddress) },
+                        enabled = manualAddress.isNotBlank()
+                    ) {
+                        Text("Go")
                     }
                 }
             }

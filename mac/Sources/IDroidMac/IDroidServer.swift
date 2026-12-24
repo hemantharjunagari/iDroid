@@ -491,6 +491,7 @@ public final class IDroidServer {
     private func handleNewConnection(_ nwConn: NWConnection) {
         let conn = ActiveConnection(nwConnection: nwConn)
         activeConnections[conn.id] = conn
+        log("Incoming connection from \(nwConn.endpoint)")
 
         nwConn.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
@@ -510,8 +511,12 @@ public final class IDroidServer {
                         conn.peerFingerprintHex = IDroidCrypto.sha256Hex(der)
                     }
                 }
+                self.log("TLS ready (\(nwConn.endpoint)), clientCert=\(conn.peerFingerprintHex != nil)")
                 self.receiveLoop(conn)
-            case .failed, .cancelled:
+            case let .failed(error):
+                self.log("Connection failed (\(nwConn.endpoint)): \(error.localizedDescription)")
+                self.handleConnectionClosed(conn)
+            case .cancelled:
                 self.handleConnectionClosed(conn)
             default:
                 break

@@ -7,7 +7,9 @@ import UserNotifications
 final class AppState: ObservableObject, IDroidServerDelegate {
     @Published var isListening = false
     @Published var listeningPort: UInt16?
+    @Published var localIPAddress: String? = AppState.detectLocalIPv4()
     @Published var serverError: String?
+    @Published var showLogs = false
 
     @Published var isConnected = false
     @Published var connectedPeer: TrustedPeer?
@@ -161,11 +163,60 @@ final class AppState: ObservableObject, IDroidServerDelegate {
         UNUserNotificationCenter.current().add(req)
     }
 
+    private static let logFileURL: URL = {
+        let dir = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Logs", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("iDroid.log")
+    }()
+
+    static func detectLocalIPv4() -> String? {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
+        defer { freeifaddrs(ifaddr) }
+        var fallback: String?
+        var ptr: UnsafeMutablePointer<ifaddrs>? = first
+        while let current = ptr {
+            let iface = current.pointee
+            if iface.ifa_addr.pointee.sa_family == UInt8(AF_INET) {
+                let name = String(cString: iface.ifa_name)
+                if name != "lo0" {
+                    var addr = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                    getnameinfo(
+                        iface.ifa_addr,
+                        socklen_t(iface.ifa_addr.pointee.sa_len),
+                        &addr,
+                        socklen_t(addr.count),
+                        nil,
+                        0,
+                        NI_NUMERICHOST
+                    )
+                    let ip = String(cString: addr)
+                    if name == "en0" { return ip }
+                    if fallback == nil { fallback = ip }
+                }
+            }
+            ptr = iface.ifa_next
+        }
+        return fallback
+    }
+
     private func appendLog(_ line: String) {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss"
-        logs.append("[\(formatter.string(from: Date()))] \(line)")
+        let entry = "[\(formatter.string(from: Date()))] \(line)"
+        logs.append(entry)
         if logs.count > 40 { logs.removeFirst(logs.count - 40) }
+        let lineData = Data((entry + "\n").utf8)
+        let url = Self.logFileURL
+        if FileManager.default.fileExists(atPath: url.path),
+           let fh = try? FileHandle(forWritingTo: url) {
+            fh.seekToEndOfFile()
+            try? fh.write(contentsOf: lineData)
+            try? fh.close()
+        } else {
+            try? lineData.write(to: url)
+        }
     }
 
     // MARK: - IDroidServerDelegate
@@ -174,6 +225,7 @@ final class AppState: ObservableObject, IDroidServerDelegate {
         Task { @MainActor in
             self.isListening = listening
             self.listeningPort = port
+            self.localIPAddress = Self.detectLocalIPv4()
             self.serverError = error
         }
     }
