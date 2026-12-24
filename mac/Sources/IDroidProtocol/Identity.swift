@@ -91,9 +91,29 @@ public enum IdentityManager {
 
         let keyURL = tmpDir.appendingPathComponent("key.pem")
         let certURL = tmpDir.appendingPathComponent("cert.pem")
+        let cfgURL = tmpDir.appendingPathComponent("openssl.cnf")
         let hostName = Host.current().localizedName ?? "Mac"
-        let safeCN = hostName.replacingOccurrences(of: "/", with: "-")
-            .prefix(48)
+        let asciiScalars = hostName.unicodeScalars.filter { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == " ") }
+        let safeCN = String(String.UnicodeScalarView(asciiScalars))
+            .trimmingCharacters(in: .whitespaces)
+            .prefix(40)
+        let cn = safeCN.isEmpty ? "Mac" : String(safeCN)
+
+        let opensslConfig = """
+        [req]
+        distinguished_name = dn
+        x509_extensions = v3_ext
+        prompt = no
+
+        [dn]
+        CN = iDroid-\(cn)
+
+        [v3_ext]
+        basicConstraints = CA:FALSE
+        keyUsage = critical, digitalSignature, keyEncipherment
+        extendedKeyUsage = serverAuth, clientAuth
+        """
+        try opensslConfig.write(to: cfgURL, atomically: true, encoding: .utf8)
 
         try runOpenSSL(["ecparam", "-genkey", "-name", "prime256v1", "-noout", "-out", keyURL.path])
         try runOpenSSL([
@@ -101,7 +121,7 @@ public enum IdentityManager {
             "-key", keyURL.path,
             "-out", certURL.path,
             "-days", "3650",
-            "-subj", "/CN=iDroid-\(safeCN)"
+            "-config", cfgURL.path
         ])
         try runOpenSSL([
             "pkcs12", "-export",

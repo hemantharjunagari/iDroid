@@ -456,11 +456,14 @@ public final class IDroidServer {
         if let secIdentity = sec_identity_create(identity.secIdentity) {
             sec_protocol_options_set_local_identity(secOpts, secIdentity)
         }
-        sec_protocol_options_set_min_tls_protocol_version(secOpts, .TLSv13)
+        sec_protocol_options_set_min_tls_protocol_version(secOpts, .TLSv12)
+        sec_protocol_options_set_max_tls_protocol_version(secOpts, .TLSv13)
         sec_protocol_options_set_peer_authentication_required(secOpts, true)
 
         // Allow self-signed client certs through TLS so we can strictly enforce pinning / SAS in HELLO.
-        sec_protocol_options_set_verify_block(secOpts, { _, _, complete in
+        sec_protocol_options_set_verify_block(secOpts, { [weak self] _, secTrust, complete in
+            let hasDER = IdentityManager.extractLeafDER(from: secTrust) != nil
+            self?.log("TLS verify_block invoked (hasClientDER=\(hasDER))")
             complete(true)
         }, queue)
 
