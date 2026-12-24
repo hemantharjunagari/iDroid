@@ -117,7 +117,7 @@ jobs:
   macos:
     name: macOS (iDroid.app & Protocol Tests)
     needs: [version]
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 15
 
     steps:
