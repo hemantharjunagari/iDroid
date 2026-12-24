@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "serviceType": "_idroid._tcp.",
+  "defaultPort": 47821,
+  "deviceIdFromCertSha256": {
+    "certSha256Hex": "0101010101010101010101010101010101010101010101010101010101010101",
+    "expectedDeviceId": "0101010101010101"
+  },
+  "sasCode": {
+    "fpA": "0101010101010101010101010101010101010101010101010101010101010101",
+    "fpB": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "nonceA": "1111111111111111111111111111111111111111111111111111111111111111",
+    "nonceB": "2222222222222222222222222222222222222222222222222222222222222222",
+    "expectedInput": "iDroid-v1-pair|0101010101010101010101010101010101010101010101010101010101010101|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|1111111111111111111111111111111111111111111111111111111111111111|2222222222222222222222222222222222222222222222222222222222222222",
+    "expectedSha256Hex": "323a8af8bf664680c55151c8ce75fc5adbc6eaf46382f692aef3610d53ac2466",
+    "expectedCode": "697464"
+  },
+  "frames": {
+    "ping": {
+      "type": 5,
+      "payloadUtf8": "{\"tsMs\":1766596000000}",
+      "encodedHex": "00000016057b2274734d73223a313736363539363030303030307d"
+    },
+    "fileChunk": {
+      "type": 35,
+      "transferId": 1001,
+      "fileIndex": 0,
+      "offsetBytes": 65536,
+      "dataUtf8": "iDroid!",
+      "encodedHex": "0000001b2300000000000003e90000000000000000000100006944726f696421"
+    },
+    "videoFrame": {
+      "type": 99,
+      "ptsUs": 1500000,
+      "flags": 3,
+      "nalHex": "000000016742001e",
+      "encodedHex": "0000001163000000000016e36003000000016742001e"
+    }
+  }
+}

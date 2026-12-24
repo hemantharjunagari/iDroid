@@ -1,0 +1,28 @@
+# macOS
+.DS_Store
+*.swp
+
+# Swift / macOS build artifacts
+mac/.build/
+mac/build/
+mac/.swiftpm/
+*.xcodeproj/
+*.xcworkspace/
+DerivedData/
+
+# Android / Gradle build artifacts
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.apk
+*.aab
+*.iml
+
+# Local identities, keys & trusted peer stores (never commit secrets)
+*.p12
+*.pem
+*.jks
+*.keystore
+trusted_peers.json
