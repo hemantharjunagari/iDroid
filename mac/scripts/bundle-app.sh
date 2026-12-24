@@ -4,6 +4,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 MAC_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 APP_NAME="iDroid.app"
+APP_VERSION="${IDROID_BASE_VERSION:-0.0.1}"
+APP_BUILD="${IDROID_BUILD_NUMBER:-1}"
 BUILD_DIR="$MAC_DIR/build"
 APP_DIR="$BUILD_DIR/$APP_NAME"
 
@@ -31,9 +33,9 @@ cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>${APP_BUILD}</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>

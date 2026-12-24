@@ -15,9 +15,45 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  BASE_VERSION: "0.0.1"
+
 jobs:
+  version:
+    name: Compute Release Version
+    runs-on: ubuntu-latest
+    outputs:
+      base_version: ${{ steps.ver.outputs.base_version }}
+      build_number: ${{ steps.ver.outputs.build_number }}
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      is_prerelease: ${{ steps.ver.outputs.is_prerelease }}
+    steps:
+      - name: Derive version
+        id: ver
+        run: |
+          BUILD="${{ github.run_number }}"
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref_name }}"
+            VERSION="${TAG#v}"
+            BASE="${VERSION%%-*}"
+            PRERELEASE="false"
+          else
+            BASE="${{ env.BASE_VERSION }}"
+            VERSION="${BASE}-${BUILD}"
+            TAG="v${VERSION}"
+            PRERELEASE="true"
+          fi
+          echo "base_version=${BASE}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${BUILD}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "Version: ${TAG} (base=${BASE}, build=${BUILD}, prerelease=${PRERELEASE})"
+
   android:
     name: Android 16 (APK & Unit Tests)
+    needs: [version]
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -57,21 +93,30 @@ jobs:
 
       - name: Run protocol vector unit tests
         working-directory: android
+        env:
+          IDROID_VERSION: ${{ needs.version.outputs.version }}
+          IDROID_BUILD_NUMBER: ${{ needs.version.outputs.build_number }}
         run: gradle testDebugUnitTest --no-daemon
 
       - name: Build debug APK
         working-directory: android
-        run: gradle assembleDebug --no-daemon
+        env:
+          IDROID_VERSION: ${{ needs.version.outputs.version }}
+          IDROID_BUILD_NUMBER: ${{ needs.version.outputs.build_number }}
+        run: |
+          gradle assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk "app/build/outputs/apk/debug/iDroid-${{ needs.version.outputs.version }}-android-debug.apk"
 
       - name: Upload Android debug APK
         uses: actions/upload-artifact@v7
         with:
           name: iDroid-android-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/debug/iDroid-${{ needs.version.outputs.version }}-android-debug.apk
           if-no-files-found: error
 
   macos:
     name: macOS (iDroid.app & Protocol Tests)
+    needs: [version]
     runs-on: macos-15
     timeout-minutes: 15
 
@@ -100,23 +145,26 @@ jobs:
 
       - name: Build & bundle iDroid.app (Release)
         working-directory: mac
+        env:
+          IDROID_BASE_VERSION: ${{ needs.version.outputs.base_version }}
+          IDROID_BUILD_NUMBER: ${{ needs.version.outputs.build_number }}
         run: |
           chmod +x scripts/bundle-app.sh
           ./scripts/bundle-app.sh
           cd build
-          ditto -c -k --keepParent iDroid.app iDroid-macOS.zip
+          ditto -c -k --keepParent iDroid.app "iDroid-${{ needs.version.outputs.version }}-macOS.zip"
 
       - name: Upload macOS app bundle
         uses: actions/upload-artifact@v7
         with:
           name: iDroid-macOS-app
-          path: mac/build/iDroid-macOS.zip
+          path: mac/build/iDroid-${{ needs.version.outputs.version }}-macOS.zip
           if-no-files-found: error
 
   release:
     name: Publish GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [android, macos]
+    if: github.event_name != 'pull_request'
+    needs: [version, android, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -130,7 +178,10 @@ jobs:
       - name: Create Release and attach builds
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          name: iDroid ${{ needs.version.outputs.tag }}
+          prerelease: ${{ needs.version.outputs.is_prerelease == 'true' }}
           files: |
-            dist/iDroid-android-debug-apk/app-debug.apk
-            dist/iDroid-macOS-app/iDroid-macOS.zip
+            dist/iDroid-android-debug-apk/iDroid-${{ needs.version.outputs.version }}-android-debug.apk
+            dist/iDroid-macOS-app/iDroid-${{ needs.version.outputs.version }}-macOS.zip
           generate_release_notes: true

@@ -9,11 +9,14 @@ android {
     compileSdk = 36
 
     defaultConfig {
+        val appVersion = System.getenv("IDROID_VERSION") ?: "0.0.1"
+        val appBuild = System.getenv("IDROID_BUILD_NUMBER")?.toIntOrNull() ?: 1
+
         applicationId = "com.idroid"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appBuild
+        versionName = appVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
